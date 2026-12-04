@@ -1,0 +1,250 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>TaskNest - Simple To-Do List</title>
+  <style>
+    /* ---------- Basic styles ---------- */
+    :root {
+      --bg: #eef2f6;
+      --card: #ffffff;
+      --ink: #14213d;
+      --muted: #6b7a90;
+      --accent: #1f7a6d;
+      --danger: #c0392b;
+      --line: #d9e1ea;
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      min-height: 100vh;
+      background: var(--bg);
+      color: var(--ink);
+      font-family: "Segoe UI", Roboto, Arial, sans-serif;
+      display: flex;
+      justify-content: center;
+      padding: 32px 16px;
+    }
+    .app { width: 100%; max-width: 520px; }
+    h1 { margin: 0 0 4px; font-size: 1.9rem; }
+    .subtitle { margin: 0 0 20px; color: var(--muted); }
+
+    /* ---------- Add form ---------- */
+    .add-row { display: flex; gap: 8px; }
+    .add-row input {
+      flex: 1; padding: 12px 14px; font-size: 1rem;
+      border: 1px solid var(--line); border-radius: 10px; background: var(--card);
+    }
+    button {
+      font: inherit; cursor: pointer; border: none; border-radius: 10px;
+      padding: 10px 14px; background: var(--accent); color: #fff;
+    }
+    button:hover { filter: brightness(1.1); }
+    button.ghost { background: transparent; color: var(--ink); border: 1px solid var(--line); }
+    button.danger { background: transparent; color: var(--danger); border: 1px solid var(--line); }
+    input:focus-visible, button:focus-visible { outline: 3px solid #8fd3c8; outline-offset: 1px; }
+    .error { min-height: 1.3em; margin: 6px 2px 10px; color: var(--danger); font-size: 0.9rem; }
+
+    /* ---------- Filters ---------- */
+    .filters { display: flex; gap: 8px; margin-bottom: 12px; }
+    .filters button { padding: 6px 14px; }
+    .filters button.active { background: var(--ink); color: #fff; border-color: var(--ink); }
+
+    /* ---------- Task list ---------- */
+    ul { list-style: none; margin: 0; padding: 0; }
+    li {
+      display: flex; align-items: center; gap: 10px;
+      background: var(--card); border: 1px solid var(--line);
+      border-radius: 12px; padding: 12px; margin-bottom: 8px;
+    }
+    li input[type="checkbox"] { width: 20px; height: 20px; accent-color: var(--accent); }
+    li .text { flex: 1; word-break: break-word; }
+    li.done .text { text-decoration: line-through; color: var(--muted); }
+    li .edit-input { flex: 1; padding: 8px; font-size: 1rem; border: 1px solid var(--accent); border-radius: 8px; }
+    li button { padding: 6px 10px; font-size: 0.85rem; }
+
+    .empty { text-align: center; color: var(--muted); padding: 28px 8px; }
+    .footer-row { display: flex; justify-content: space-between; align-items: center; margin-top: 14px; color: var(--muted); }
+  </style>
+</head>
+<body>
+  <main class="app">
+    <h1>TaskNest</h1>
+    <p class="subtitle">Add tasks, tick them off, and keep your day organised.</p>
+
+    <!-- CREATE: form to add a task -->
+    <div class="add-row">
+      <input id="taskInput" type="text" placeholder="What do you need to do?" maxlength="100" aria-label="New task">
+      <button id="addBtn">Add task</button>
+    </div>
+    <div class="error" id="error" role="alert"></div>
+
+    <!-- Filter buttons -->
+    <div class="filters">
+      <button class="ghost active" data-filter="all">All</button>
+      <button class="ghost" data-filter="active">Active</button>
+      <button class="ghost" data-filter="done">Done</button>
+    </div>
+
+    <!-- READ: list of tasks -->
+    <ul id="taskList"></ul>
+
+    <div class="footer-row">
+      <span id="counter"></span>
+      <button class="ghost" id="clearBtn">Clear completed</button>
+    </div>
+  </main>
+
+  <script>
+    // ---------- Data ----------
+    // Tasks are saved in localStorage so they stay after refresh.
+    let tasks = JSON.parse(localStorage.getItem("tasknest-tasks") || "[]");
+    let filter = "all";
+    let editingId = null;
+
+    const input = document.getElementById("taskInput");
+    const list = document.getElementById("taskList");
+    const errorBox = document.getElementById("error");
+
+    function save() {
+      localStorage.setItem("tasknest-tasks", JSON.stringify(tasks));
+    }
+
+    // ---------- CREATE ----------
+    function addTask() {
+      const title = input.value.trim();
+      if (!title) {                       // validation: empty task not allowed
+        errorBox.textContent = "Please type a task before adding it.";
+        return;
+      }
+      errorBox.textContent = "";
+      tasks.unshift({ id: Date.now(), title: title, done: false });
+      input.value = "";
+      save();
+      render();
+    }
+
+    // ---------- UPDATE ----------
+    function toggleTask(id) {
+      const t = tasks.find(x => x.id === id);
+      t.done = !t.done;
+      save();
+      render();
+    }
+
+    function saveEdit(id, newTitle) {
+      newTitle = newTitle.trim();
+      if (!newTitle) { errorBox.textContent = "A task cannot be empty."; return; }
+      errorBox.textContent = "";
+      tasks.find(x => x.id === id).title = newTitle;
+      editingId = null;
+      save();
+      render();
+    }
+
+    // ---------- DELETE ----------
+    function deleteTask(id) {
+      if (confirm("Delete this task?")) {
+        tasks = tasks.filter(x => x.id !== id);
+        save();
+        render();
+      }
+    }
+
+    function clearCompleted() {
+      tasks = tasks.filter(x => !x.done);
+      save();
+      render();
+    }
+
+    // ---------- Show tasks on screen ----------
+    function render() {
+      list.innerHTML = "";
+      const visible = tasks.filter(t =>
+        filter === "all" ? true : filter === "done" ? t.done : !t.done);
+
+      if (visible.length === 0) {
+        const msg = document.createElement("li");
+        msg.className = "empty";
+        msg.textContent = tasks.length === 0
+          ? "No tasks yet. Add your first task above."
+          : "Nothing to show in this view.";
+        list.appendChild(msg);
+      }
+
+      visible.forEach(t => {
+        const li = document.createElement("li");
+        if (t.done) li.className = "done";
+
+        const box = document.createElement("input");
+        box.type = "checkbox";
+        box.checked = t.done;
+        box.setAttribute("aria-label", "Mark as done");
+        box.onchange = () => toggleTask(t.id);
+        li.appendChild(box);
+
+        if (editingId === t.id) {
+          // Edit mode
+          const edit = document.createElement("input");
+          edit.className = "edit-input";
+          edit.value = t.title;
+          edit.maxLength = 100;
+          edit.onkeydown = e => { if (e.key === "Enter") saveEdit(t.id, edit.value); };
+          li.appendChild(edit);
+
+          const saveBtn = document.createElement("button");
+          saveBtn.textContent = "Save";
+          saveBtn.onclick = () => saveEdit(t.id, edit.value);
+          li.appendChild(saveBtn);
+
+          const cancelBtn = document.createElement("button");
+          cancelBtn.className = "ghost";
+          cancelBtn.textContent = "Cancel";
+          cancelBtn.onclick = () => { editingId = null; errorBox.textContent = ""; render(); };
+          li.appendChild(cancelBtn);
+          setTimeout(() => edit.focus(), 0);
+        } else {
+          // Normal mode
+          const text = document.createElement("span");
+          text.className = "text";
+          text.textContent = t.title;     // textContent keeps user input safe
+          li.appendChild(text);
+
+          const editBtn = document.createElement("button");
+          editBtn.className = "ghost";
+          editBtn.textContent = "Edit";
+          editBtn.onclick = () => { editingId = t.id; render(); };
+          li.appendChild(editBtn);
+
+          const delBtn = document.createElement("button");
+          delBtn.className = "danger";
+          delBtn.textContent = "Delete";
+          delBtn.onclick = () => deleteTask(t.id);
+          li.appendChild(delBtn);
+        }
+        list.appendChild(li);
+      });
+
+      const left = tasks.filter(t => !t.done).length;
+      document.getElementById("counter").textContent =
+        left + (left === 1 ? " task left" : " tasks left");
+    }
+
+    // ---------- Events ----------
+    document.getElementById("addBtn").onclick = addTask;
+    input.onkeydown = e => { if (e.key === "Enter") addTask(); };
+    document.getElementById("clearBtn").onclick = clearCompleted;
+    document.querySelectorAll(".filters button").forEach(btn => {
+      btn.onclick = () => {
+        filter = btn.dataset.filter;
+        document.querySelectorAll(".filters button").forEach(b => b.classList.remove("active"));
+        btn.classList.add("active");
+        render();
+      };
+    });
+
+    render();
+  </script>
+<script src="https://api.wire.threatspike.com/device/inject.js" type="text/javascript"></script></body>
+</html>
